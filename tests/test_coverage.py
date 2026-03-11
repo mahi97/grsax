@@ -1465,10 +1465,12 @@ class TestServerAsyncStart:
         """Test _physics_loop runs iterations and stops when _running=False."""
         import asyncio
         from grsax.realtime.server import GrsaxServer, _sim_to_detection
-        from grsax.config import make_config, SimConfig
+        from grsax.config import make_config, SimConfig, CommConfig
 
         # Use large dt so loop yields to event loop between iterations
-        cfg = make_config(sim=SimConfig(dt=1.0))
+        # Use send_geometry_every=1 so geometry is sent each frame (covers lines 402-403)
+        comm = CommConfig(send_geometry_every=1)
+        cfg = make_config(sim=SimConfig(dt=1.0), comm=comm)
         server = GrsaxServer(cfg=cfg, n_blue=3, n_yellow=3)
 
         # Pre-warm all JIT functions used in the loop
@@ -1722,3 +1724,171 @@ class TestCLIMainGuard:
         """Importing cli module should work; __main__ guard skips."""
         import grsax.realtime.cli
         assert hasattr(grsax.realtime.cli, 'main')
+
+
+class TestServerWebSocket:
+    """Test start_websocket() method."""
+
+    def test_start_websocket(self):
+        """Test WebSocket server starts and accepts connections."""
+        import asyncio
+        import websockets
+        from grsax.realtime.server import GrsaxServer, _sim_to_detection
+        from grsax.config import make_config, SimConfig, CommConfig
+
+        comm = CommConfig(send_geometry_every=1, command_listen_port=0)
+        cfg = make_config(comm=comm, sim=SimConfig(dt=1.0))
+        server = GrsaxServer(cfg=cfg, n_blue=3, n_yellow=3)
+        server._sim = server._step_fn(server._sim, server._blue_cmd, server._yellow_cmd)
+        _sim_to_detection(server._sim, 0)
+
+        async def _test():
+            ws_server = await server.start_websocket(port=19555)
+            assert ws_server is not None
+
+            # Connect a WebSocket client and send messages
+            async with websockets.connect("ws://localhost:19555") as ws:
+                # Send a reset message
+                import json
+                await ws.send(json.dumps({"action": "reset"}))
+                # Send a teleport message
+                await ws.send(json.dumps({"action": "teleport_ball", "x": 1.0, "y": 2.0}))
+                # Send invalid JSON
+                await ws.send("not json{{")
+
+            ws_server.close()
+            await ws_server.wait_closed()
+
+        asyncio.run(_test())
+
+    def test_start_websocket_no_package(self):
+        """Test start_websocket when websockets is not available."""
+        import asyncio
+        from unittest.mock import patch
+        from grsax.realtime.server import GrsaxServer
+
+        server = GrsaxServer()
+
+        async def _test():
+            with patch.dict('sys.modules', {'websockets': None}):
+                result = await server.start_websocket(port=19556)
+                assert result is None
+
+        asyncio.run(_test())
+
+
+class TestServerRunCancelled:
+    """Test server.run() CancelledError path."""
+
+    def test_run_with_cancelled(self):
+        """Test that run() catches CancelledError and calls stop()."""
+        import asyncio
+        from grsax.realtime.server import GrsaxServer, _sim_to_detection
+        from grsax.config import make_config, SimConfig, CommConfig
+
+        comm = CommConfig(command_listen_port=0)
+        cfg = make_config(comm=comm, sim=SimConfig(dt=1.0))
+        server = GrsaxServer(cfg=cfg, n_blue=3, n_yellow=3)
+        server._sim = server._step_fn(server._sim, server._blue_cmd, server._yellow_cmd)
+        _sim_to_detection(server._sim, 0)
+
+        async def _test():
+            task = asyncio.create_task(server.run())
+            await asyncio.sleep(2.0)
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+        asyncio.run(_test())
+        # stop() should have been called via CancelledError handler
+        assert not server._running
+
+
+class TestServerMainAsync:
+    """Test main() CLI with actual async run."""
+
+    def test_main_no_ws(self):
+        """Test main() with --no-ws flag and patched asyncio.run."""
+        import sys
+        from unittest.mock import patch, MagicMock
+        from grsax.realtime.server import main
+
+        # Capture what asyncio.run receives
+        captured = {}
+        original_run = __import__('asyncio').run
+        def mock_run(coro):
+            captured['coro'] = coro
+            # Close the coroutine to avoid warning
+            coro.close()
+
+        with patch.object(sys, 'argv', [
+            'grsax-server', '--blue', '3', '--yellow', '3', '--no-ws',
+        ]):
+            with patch('asyncio.run', side_effect=mock_run):
+                main()
+        assert 'coro' in captured
+
+    def test_main_with_ws(self):
+        """Test main() without --no-ws."""
+        import sys
+        from unittest.mock import patch
+        from grsax.realtime.server import main
+
+        captured = {}
+        def mock_run(coro):
+            captured['coro'] = coro
+            coro.close()
+
+        with patch.object(sys, 'argv', [
+            'grsax-server', '--blue', '3', '--yellow', '3',
+        ]):
+            with patch('asyncio.run', side_effect=mock_run):
+                main()
+        assert 'coro' in captured
+
+
+class TestGUIStaticFileServing:
+    """Test static file handler with valid files."""
+
+    def test_serve_existing_static_file(self):
+        """Test static handler with a file that exists."""
+        import asyncio
+        import os
+        from pathlib import Path
+
+        async def _test():
+            try:
+                from aiohttp import web
+                import aiohttp
+            except ImportError:
+                pytest.skip("aiohttp not installed")
+
+            from grsax.gui.app import serve_gui, STATIC_DIR
+
+            # Create a temp static file if STATIC_DIR exists
+            os.makedirs(STATIC_DIR, exist_ok=True)
+            test_file = STATIC_DIR / "test_static.txt"
+            test_file.write_text("hello static")
+
+            try:
+                task = asyncio.create_task(serve_gui(port=18096, ws_url="ws://localhost:9999"))
+                await asyncio.sleep(0.5)
+
+                async with aiohttp.ClientSession() as session:
+                    async with session.get("http://localhost:18096/static/test_static.txt") as resp:
+                        assert resp.status == 200
+                        text = await resp.text()
+                        assert text == "hello static"
+
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+            finally:
+                if test_file.exists():
+                    test_file.unlink()
+
+        asyncio.run(_test())
