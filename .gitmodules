@@ -1,0 +1,13 @@
+[submodule "grSim"]
+	path = grSim
+	url = git@github.com:RoboCup-SSL/grSim.git
+[submodule "ssl"]
+	path = ssl
+	url = git@github.com:ParsianRoboticLab/ssl.git
+	branch = develop
+[submodule "legacy-ssl"]
+	path = legacy-ssl
+	url = git@github.com:ParsianRoboticLab/legacy-ssl.git
+[submodule "ssl-game-controller"]
+	path = ssl-game-controller
+	url = git@github.com:RoboCup-SSL/ssl-game-controller.git

@@ -40,6 +40,25 @@ pip install -e ".[all]"
 pip install -e ".[dev]"
 ```
 
+### Related Repositories (Submodules)
+
+This project includes four related SSL repositories as git submodules:
+
+| Submodule | Description | Source |
+|-----------|-------------|--------|
+| `grSim` | Original C++ RoboCup SSL simulator | [RoboCup-SSL/grSim](https://github.com/RoboCup-SSL/grSim) |
+| `ssl` | Parsian SSL AI framework | [ParsianRoboticLab/ssl](https://github.com/ParsianRoboticLab/ssl) |
+| `legacy-ssl` | Legacy Parsian SSL codebase | [ParsianRoboticLab/legacy-ssl](https://github.com/ParsianRoboticLab/legacy-ssl) |
+| `ssl-game-controller` | Official SSL game controller | [RoboCup-SSL/ssl-game-controller](https://github.com/RoboCup-SSL/ssl-game-controller) |
+
+```bash
+# Clone with all submodules
+git clone --recurse-submodules git@github.com:mahi97/grsax.git
+
+# Or, if already cloned, pull submodules
+git submodule update --init --recursive
+```
+
 ## Quick Start
 
 ### As an RL Environment
