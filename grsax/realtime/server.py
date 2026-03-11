@@ -541,7 +541,7 @@ class GrsaxServer:
             logger.warning("websockets package not installed. GUI bridge disabled.")
             return
 
-        async def handler(websocket, path):
+        async def handler(websocket, path=None):
             self._ws_subscribers.add(websocket)
             try:
                 async for message in websocket:
