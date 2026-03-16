@@ -25,7 +25,6 @@ import asyncio
 import logging
 import math
 import socket
-import socket
 import struct
 import time
 from typing import Any
@@ -328,11 +327,17 @@ class GrsaxServer:
         self._geometry = _build_geometry(self.cfg)
         self._geometry_counter = 0
 
+        # Score tracking (simple goal detection)
+        self._score_blue = 0
+        self._score_yellow = 0
+        self._ball_was_in_goal = False
+
         # WebSocket subscribers (for GUI)
         self._ws_subscribers: set = set()
 
         # Control
         self._running = False
+        self._paused = False
 
     def _handle_packet(self, pkt) -> None:
         """Process incoming grSim_Packet."""
@@ -385,8 +390,26 @@ class GrsaxServer:
         while self._running:
             t_start = loop.time()
 
+            # Handle pause: keep the loop alive but skip physics
+            if self._paused:
+                # Still broadcast current state so GUI stays connected
+                if self._ws_subscribers:
+                    state_json = self._sim_to_json()
+                    dead = set()
+                    for ws in self._ws_subscribers:
+                        try:
+                            await ws.send(state_json)
+                        except Exception:
+                            dead.add(ws)
+                    self._ws_subscribers -= dead
+                await asyncio.sleep(dt)
+                continue
+
             # Step physics
             self._sim = self._step_fn(self._sim, self._blue_cmd, self._yellow_cmd)
+
+            # Check for goals
+            self._check_goals()
 
             # Build and send detection
             detection = _sim_to_detection(self._sim, self._frame_number)
@@ -432,6 +455,23 @@ class GrsaxServer:
             if sleep_time > 0:
                 await asyncio.sleep(sleep_time)
 
+    def _check_goals(self) -> None:
+        """Detect ball entering either goal and update score."""
+        bx = float(self._sim.ball.pos[0])
+        by = float(self._sim.ball.pos[1])
+        half_l = self.cfg.field.length / 2
+        half_gw = self.cfg.field.goal_width / 2
+
+        in_goal = abs(bx) > half_l and abs(by) < half_gw
+        if in_goal and not self._ball_was_in_goal:
+            if bx > half_l:
+                self._score_blue += 1  # Ball in yellow's goal → blue scores
+                logger.info("GOAL! Blue scores (%d - %d)", self._score_blue, self._score_yellow)
+            elif bx < -half_l:
+                self._score_yellow += 1  # Ball in blue's goal → yellow scores
+                logger.info("GOAL! Yellow scores (%d - %d)", self._score_blue, self._score_yellow)
+        self._ball_was_in_goal = in_goal
+
     def _sim_to_json(self) -> str:
         """Convert sim state to compact JSON for WebSocket GUI."""
         import json
@@ -460,6 +500,8 @@ class GrsaxServer:
             "ball": ball,
             "blue": team_json(sim.blue),
             "yellow": team_json(sim.yellow),
+            "score_blue": self._score_blue,
+            "score_yellow": self._score_yellow,
         }
         return json.dumps(data, separators=(",", ":"))
 
@@ -520,6 +562,9 @@ class GrsaxServer:
         self._sim = reset_world(self.cfg, key)
         self._blue_cmd = _empty_command()
         self._yellow_cmd = _empty_command()
+        self._score_blue = 0
+        self._score_yellow = 0
+        self._ball_was_in_goal = False
 
     async def run(self) -> None:
         """Convenience: start server and run until interrupted."""
@@ -573,9 +618,9 @@ class GrsaxServer:
             ])
             self._sim = teleport_ball(self._sim, pos)
         elif action == "pause":
-            self._running = False
+            self._paused = True
         elif action == "resume":
-            self._running = True
+            self._paused = False
 
 
 # ── CLI entry point ──────────────────────────────────────────────────────

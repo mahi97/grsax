@@ -1,0 +1,10 @@
+grSim/
+ssl/
+ssl-game-controller/
+legacy-ssl/
+tests/
+.git/
+__pycache__/
+*.pyc
+.venv*/
+*.egg-info/

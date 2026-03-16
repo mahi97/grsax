@@ -386,6 +386,10 @@ function animate() {{
     }}
 
     document.getElementById('sim-time').textContent = lastState.t.toFixed(2);
+    if (lastState.score_blue !== undefined) {{
+      document.getElementById('score-blue').textContent = lastState.score_blue;
+      document.getElementById('score-yellow').textContent = lastState.score_yellow;
+    }}
   }}
 
   // FPS counter
