@@ -104,57 +104,189 @@ def _generate_index_html(ws_url: str) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>grsax — SSL Simulator</title>
+<title>grsax - SSL Simulator</title>
 <style>
 * {{ margin: 0; padding: 0; box-sizing: border-box; }}
-body {{ background: #1a1a2e; color: #eee; font-family: 'Segoe UI', sans-serif; overflow: hidden; }}
+body {{ background: #10201a; color: #eef5ef; font-family: 'Segoe UI', sans-serif; overflow: hidden; }}
 #canvas-container {{ width: 100vw; height: 100vh; }}
 #hud {{
-  position: fixed; top: 10px; left: 10px; z-index: 10;
-  background: rgba(0,0,0,0.7); padding: 12px 16px; border-radius: 8px;
-  font-size: 13px; min-width: 180px;
+  position: fixed; top: 12px; left: 12px; z-index: 10;
+  background: rgba(6,16,12,0.84); padding: 14px 16px; border-radius: 14px;
+  font-size: 13px; min-width: 250px; line-height: 1.55;
+  border: 1px solid rgba(210,232,217,0.12); box-shadow: 0 14px 34px rgba(0,0,0,0.28);
 }}
 #hud .status {{ color: #f44; }}
 #hud .status.connected {{ color: #4f4; }}
+#operator {{
+  position: fixed; top: 12px; right: 12px; z-index: 10;
+  width: min(360px, calc(100vw - 24px)); max-height: calc(100vh - 24px);
+  overflow-y: auto; padding: 14px 16px 16px; border-radius: 14px;
+  background: rgba(6,16,12,0.84); border: 1px solid rgba(210,232,217,0.12);
+  box-shadow: 0 14px 34px rgba(0,0,0,0.28);
+}}
+#operator h2, #hud h1, #help h2 {{
+  margin: 0 0 10px 0; font-size: 13px; text-transform: uppercase;
+  letter-spacing: 0.12em; color: #9ed3ac;
+}}
+#help {{
+  position: fixed; left: 12px; bottom: 12px; z-index: 10;
+  max-width: 380px; padding: 10px 12px; border-radius: 14px;
+  font-size: 12px; line-height: 1.45;
+  background: rgba(6,16,12,0.84); border: 1px solid rgba(210,232,217,0.12);
+  box-shadow: 0 14px 34px rgba(0,0,0,0.28);
+}}
 #controls {{
-  position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
-  z-index: 10; display: flex; gap: 8px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
 }}
-#controls button {{
-  background: #333; color: #eee; border: 1px solid #555;
-  padding: 8px 16px; border-radius: 4px; cursor: pointer; font-size: 13px;
+#controls button, #operator button, #operator select, #operator input {{
+  background: rgba(255,255,255,0.08); color: #eef5ef; border: 1px solid rgba(210,232,217,0.16);
+  padding: 8px 10px; border-radius: 10px; cursor: pointer; font-size: 13px;
+  width: 100%;
 }}
-#controls button:hover {{ background: #555; }}
+#controls button:hover, #operator button:hover, #operator select:hover, #operator input:hover {{
+  border-color: rgba(210,232,217,0.32);
+}}
 #score {{
-  position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+  position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
   z-index: 10; font-size: 24px; font-weight: bold;
-  background: rgba(0,0,0,0.7); padding: 8px 24px; border-radius: 8px;
+  background: rgba(6,16,12,0.84); padding: 10px 22px; border-radius: 999px;
+  border: 1px solid rgba(210,232,217,0.12); box-shadow: 0 14px 34px rgba(0,0,0,0.28);
 }}
-#score .blue {{ color: #4488ff; }}
-#score .yellow {{ color: #ffcc00; }}
+#score .blue {{ color: #5ea7ff; }}
+#score .yellow {{ color: #ffd15b; }}
+.section {{ margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(210,232,217,0.12); }}
+.section:first-of-type {{ margin-top: 0; padding-top: 0; border-top: 0; }}
+.row {{ display: flex; gap: 8px; margin-top: 8px; }}
+.row > * {{ flex: 1; }}
+.label {{ display: block; margin-top: 8px; margin-bottom: 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #9ed3ac; }}
+.muted {{ color: #bdd0c2; }}
+.value {{ color: #9ed3ac; }}
 </style>
 </head>
 <body>
 <div id="hud">
-  <div>grsax simulator</div>
+  <h1>grsax Match</h1>
   <div>Status: <span id="ws-status" class="status">disconnected</span></div>
-  <div>Time: <span id="sim-time">0.00</span>s</div>
+  <div>Sim Time: <span id="sim-time" class="value">0.00</span>s</div>
+  <div>Match Time: <span id="match-time" class="value">0.00</span>s</div>
   <div>FPS: <span id="fps">0</span></div>
+  <div>Paused: <span id="paused-state" class="value">false</span></div>
+  <div>Referee: <span id="ref-state" class="value">PREPARE_KICKOFF_BLUE</span></div>
+  <div>Foul: <span id="foul-state" class="value">none</span></div>
+  <div>Control: <span id="control-state" class="value">blue=coach, yellow=coach</span></div>
+  <div>Selected: <span id="selected-state" class="value">none</span></div>
 </div>
 <div id="score">
   <span class="blue" id="score-blue">0</span>
-  &nbsp;—&nbsp;
+  &nbsp;-&nbsp;
   <span class="yellow" id="score-yellow">0</span>
 </div>
-<div id="controls">
-  <button onclick="sendCmd('reset')">Reset</button>
-  <button onclick="togglePause()">Pause/Resume</button>
-  <button onclick="toggleCamera()">Camera</button>
+<div id="operator">
+  <h2>Operator Panel</h2>
+  <div id="controls">
+    <button onclick="resetMatch()">Reset Match</button>
+    <button onclick="togglePause()">Pause / Resume</button>
+  </div>
+  <div class="section">
+    <div class="label">Camera Preset</div>
+    <div class="row">
+      <select id="camera-preset">
+        <option value="touchline">Touchline</option>
+        <option value="opposite_touchline">Opposite Touchline</option>
+        <option value="blue_end">Blue End</option>
+        <option value="yellow_end">Yellow End</option>
+        <option value="top_down">Top Down</option>
+        <option value="current_robot">Current Robot</option>
+      </select>
+      <button onclick="applyCameraPresetFromUi()">Set View</button>
+    </div>
+    <div id="camera-buttons" class="row">
+      <button onclick="lockBall()">Lock Ball</button>
+      <button onclick="lockSelected()">Lock Selected</button>
+    </div>
+    <div class="row">
+      <button onclick="clearFollow()">Clear Lock</button>
+      <button onclick="setPlacementMode('none')">Clear Place Mode</button>
+    </div>
+  </div>
+  <div class="section">
+    <div class="label">Ball Placement</div>
+    <div class="row">
+      <select id="ball-preset">
+        <option value="center">Center</option>
+        <option value="corner_1">Corner 1</option>
+        <option value="corner_2">Corner 2</option>
+        <option value="corner_3">Corner 3</option>
+        <option value="corner_4">Corner 4</option>
+        <option value="penalty_1">Penalty 1</option>
+        <option value="penalty_2">Penalty 2</option>
+      </select>
+      <button onclick="applyBallPreset()">Use Preset</button>
+    </div>
+    <div class="row">
+      <button onclick="setPlacementMode('ball')">Place Ball On Click</button>
+      <button onclick="nudgeBall()">Kick / Nudge Ball</button>
+    </div>
+  </div>
+  <div class="section">
+    <div class="label">Team Formation</div>
+    <div class="row">
+      <select id="formation-target">
+        <option value="both">Both Teams</option>
+        <option value="blue">Blue</option>
+        <option value="yellow">Yellow</option>
+      </select>
+      <select id="formation-name">
+        <option value="kickoff">Kickoff</option>
+        <option value="inside_1">Inside 1</option>
+        <option value="inside_2">Inside 2</option>
+        <option value="penalty_attack">Penalty Attack</option>
+        <option value="penalty_defend">Penalty Defend</option>
+        <option value="off_field">Off Field</option>
+      </select>
+    </div>
+    <div class="row">
+      <button onclick="applyFormation()">Apply Formation</button>
+    </div>
+  </div>
+  <div class="section">
+    <div class="label">Robot Slot</div>
+    <div class="row">
+      <select id="robot-team">
+        <option value="blue">Blue</option>
+        <option value="yellow">Yellow</option>
+      </select>
+      <input id="robot-id" type="number" min="0" max="15" value="0">
+    </div>
+    <div class="row">
+      <button onclick="selectRobotSlot()">Select Slot</button>
+      <button onclick="setPlacementMode('robot')">Place Selected On Click</button>
+    </div>
+    <div class="row">
+      <button onclick="resetSelectedRobot()">Reset Robot</button>
+      <button onclick="toggleSelectedRobot()">Toggle Active</button>
+    </div>
+  </div>
+  <div class="section">
+    <div class="muted">Click a robot or the ball to select it. Use left-drag to orbit, right-drag to pan, and the mouse wheel to zoom.</div>
+  </div>
+</div>
+<div id="help">
+  <h2>Controls</h2>
+  <div>Left drag: orbit camera</div>
+  <div>Right drag: pan camera</div>
+  <div>Wheel: zoom</div>
+  <div>Use placement buttons before clicking the field.</div>
 </div>
 <div id="canvas-container"></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="/static/three.min.js"></script>
 <script>
+if (!window.THREE) {{
+  document.body.innerHTML = '<div style="padding:24px;color:#eef5ef;background:#10201a;font-family:Segoe UI,sans-serif">Failed to load the local Three.js bundle from /static/three.min.js.</div>';
+  throw new Error('Failed to load local Three.js bundle');
+}}
+
 // ── Configuration ──
 const WS_URL = "{ws_url}";
 
@@ -164,37 +296,64 @@ const FIELD_WIDTH = 9.0;
 const ROBOT_RADIUS = 0.09;
 const ROBOT_HEIGHT = 0.147;
 const BALL_RADIUS = 0.0215;
+const cameraPresets = {{
+  touchline: {{ pos: [0, 11.5, 8], look: [0, 0, 0] }},
+  opposite_touchline: {{ pos: [0, 11.5, -8], look: [0, 0, 0] }},
+  blue_end: {{ pos: [-9, 4.2, 0], look: [0, 0, 0] }},
+  yellow_end: {{ pos: [9, 4.2, 0], look: [0, 0, 0] }},
+  top_down: {{ pos: [0, 18, 0.001], look: [0, 0, 0] }},
+}};
+const stateStore = {{
+  last: null,
+  paused: false,
+  selected: null,
+  placementMode: 'none',
+  followMode: 'none',
+  cameraPreset: 'touchline',
+  ws: null,
+}};
 
 // ── Three.js Setup ──
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x1a1a2e);
+scene.background = new THREE.Color(0x10201a);
 
 const aspect = window.innerWidth / window.innerHeight;
-const camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 100);
-camera.position.set(0, 12, 8);
-camera.lookAt(0, 0, 0);
+const camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 120);
+function setCameraPreset(name) {{
+  stateStore.cameraPreset = name;
+  if (name === 'current_robot') return;
+  const preset = cameraPresets[name] || cameraPresets.touchline;
+  camera.position.set(preset.pos[0], preset.pos[1], preset.pos[2]);
+  camera.lookAt(preset.look[0], preset.look[1], preset.look[2]);
+}}
+setCameraPreset('touchline');
 
 const renderer = new THREE.WebGLRenderer({{ antialias: true }});
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(window.devicePixelRatio);
 renderer.shadowMap.enabled = true;
 document.getElementById('canvas-container').appendChild(renderer.domElement);
+renderer.domElement.addEventListener('contextmenu', (event) => event.preventDefault());
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
 // ── Lighting ──
-const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.38);
 scene.add(ambientLight);
 
-const topLight = new THREE.DirectionalLight(0xffffff, 0.8);
-topLight.position.set(0, 10, 2);
+const topLight = new THREE.DirectionalLight(0xf8fff7, 0.92);
+topLight.position.set(0, 14, 4);
 topLight.castShadow = true;
 scene.add(topLight);
 
 // ── Field ──
 const fieldGeom = new THREE.PlaneGeometry(FIELD_LENGTH + 1, FIELD_WIDTH + 0.6);
-const fieldMat = new THREE.MeshStandardMaterial({{ color: 0x006400 }});
+const fieldMat = new THREE.MeshStandardMaterial({{ color: 0x17633d }});
 const field = new THREE.Mesh(fieldGeom, fieldMat);
 field.rotation.x = -Math.PI / 2;
 field.receiveShadow = true;
+field.userData = {{ type: 'field' }};
 scene.add(field);
 
 // Field lines (simplified)
@@ -217,7 +376,7 @@ cc.rotation.x = -Math.PI / 2; cc.position.y = 0.001;
 scene.add(cc);
 
 // Goals
-const goalMat = new THREE.MeshStandardMaterial({{ color: 0xaaaaaa }});
+const goalMat = new THREE.MeshStandardMaterial({{ color: 0xbbc1bd }});
 function addGoal(x) {{
   const depth = 0.18, width = 1.8, height = 0.16;
   const postGeom = new THREE.BoxGeometry(0.02, height, depth);
@@ -239,14 +398,16 @@ const ballMat = new THREE.MeshStandardMaterial({{ color: 0xff6600, emissive: 0xf
 const ballMesh = new THREE.Mesh(ballGeom, ballMat);
 ballMesh.castShadow = true;
 ballMesh.position.y = BALL_RADIUS * 3;
+ballMesh.userData = {{ type: 'ball' }};
 scene.add(ballMesh);
 
 // ── Robot meshes ──
 const blueRobots = {{}};
 const yellowRobots = {{}};
 
-function createRobot(color) {{
+function createRobot(color, teamName, id) {{
   const group = new THREE.Group();
+  group.userData = {{ type: 'robot', team: teamName, id: id }};
   // Body
   const bodyGeom = new THREE.CylinderGeometry(ROBOT_RADIUS * 1.2, ROBOT_RADIUS * 1.2, ROBOT_HEIGHT * 0.8, 24);
   const bodyMat = new THREE.MeshStandardMaterial({{ color: color }});
@@ -281,13 +442,17 @@ function createRobot(color) {{
   group._labelMesh = label;
   group._labelTexture = texture;
   group.add(label);
+  group._bodyMaterial = bodyMat;
+  group.traverse((child) => {{
+    child.userData.entityGroup = group;
+  }});
 
   return group;
 }}
 
-function getOrCreateRobot(collection, id, color) {{
+function getOrCreateRobot(collection, id, color, teamName) {{
   if (!collection[id]) {{
-    const robot = createRobot(color);
+    const robot = createRobot(color, teamName, id);
     // Draw ID
     robot._labelCtx.fillStyle = '#000';
     robot._labelCtx.fillRect(0, 0, 64, 64);
@@ -301,94 +466,263 @@ function getOrCreateRobot(collection, id, color) {{
 }}
 
 // ── WebSocket ──
-let ws = null;
-let paused = false;
-let lastState = null;
 let frameCount = 0;
 let lastFpsTime = performance.now();
 
+function sendMessage(payload) {{
+  if (stateStore.ws && stateStore.ws.readyState === WebSocket.OPEN) {{
+    stateStore.ws.send(JSON.stringify(payload));
+  }}
+}}
+
+function sendAction(action, extra = {{}}) {{
+  sendMessage(Object.assign({{ action: action }}, extra));
+}}
+
 function connect() {{
-  ws = new WebSocket(WS_URL);
-  ws.onopen = () => {{
+  stateStore.ws = new WebSocket(WS_URL);
+  stateStore.ws.onopen = () => {{
     document.getElementById('ws-status').textContent = 'connected';
     document.getElementById('ws-status').className = 'status connected';
   }};
-  ws.onclose = () => {{
+  stateStore.ws.onclose = () => {{
     document.getElementById('ws-status').textContent = 'disconnected';
     document.getElementById('ws-status').className = 'status';
     setTimeout(connect, 2000);
   }};
-  ws.onerror = () => {{ ws.close(); }};
-  ws.onmessage = (evt) => {{
+  stateStore.ws.onerror = () => {{ stateStore.ws.close(); }};
+  stateStore.ws.onmessage = (evt) => {{
     try {{
-      lastState = JSON.parse(evt.data);
+      stateStore.last = JSON.parse(evt.data);
+      stateStore.paused = !!stateStore.last.paused;
+      refreshHud();
     }} catch(e) {{}}
   }};
 }}
 connect();
 
-function sendCmd(action) {{
-  if (ws && ws.readyState === WebSocket.OPEN) {{
-    ws.send(JSON.stringify({{ action: action }}));
-  }}
+function resetMatch() {{
+  sendAction('reset_match');
 }}
 
 function togglePause() {{
-  paused = !paused;
-  sendCmd(paused ? 'pause' : 'resume');
+  stateStore.paused = !stateStore.paused;
+  sendAction(stateStore.paused ? 'pause' : 'resume');
 }}
 
-// Camera modes
-let cameraMode = 0;
-const cameraModes = [
-  () => {{ camera.position.set(0, 12, 8); camera.lookAt(0, 0, 0); }},     // default
-  () => {{ camera.position.set(0, 15, 0.01); camera.lookAt(0, 0, 0); }},   // top-down
-  () => {{ camera.position.set(-8, 3, 0); camera.lookAt(0, 0, 0); }},      // side blue
-  () => {{ camera.position.set(8, 3, 0); camera.lookAt(0, 0, 0); }},       // side yellow
-];
-function toggleCamera() {{
-  cameraMode = (cameraMode + 1) % cameraModes.length;
-  cameraModes[cameraMode]();
+function applyCameraPresetFromUi() {{
+  setCameraPreset(document.getElementById('camera-preset').value);
+}}
+
+function lockBall() {{
+  stateStore.followMode = 'ball';
+}}
+
+function lockSelected() {{
+  if (!stateStore.selected) return;
+  stateStore.followMode = stateStore.selected.type === 'ball' ? 'ball' : 'robot';
+}}
+
+function clearFollow() {{
+  stateStore.followMode = 'none';
+}}
+
+function setPlacementMode(mode) {{
+  stateStore.placementMode = mode;
+}}
+
+function applyBallPreset() {{
+  sendAction('set_ball_preset', {{ preset: document.getElementById('ball-preset').value }});
+}}
+
+function applyFormation() {{
+  sendAction('apply_formation', {{
+    target: document.getElementById('formation-target').value,
+    formation: document.getElementById('formation-name').value,
+  }});
+}}
+
+function selectRobotSlot() {{
+  stateStore.selected = {{
+    type: 'robot',
+    team: document.getElementById('robot-team').value,
+    id: parseInt(document.getElementById('robot-id').value || '0', 10),
+  }};
+  updateSelectedLabel();
+}}
+
+function resetSelectedRobot() {{
+  if (!stateStore.selected || stateStore.selected.type !== 'robot') return;
+  sendAction('reset_robot', {{
+    team: stateStore.selected.team,
+    id: stateStore.selected.id,
+  }});
+}}
+
+function toggleSelectedRobot() {{
+  if (!stateStore.selected || stateStore.selected.type !== 'robot') return;
+  sendAction('toggle_robot_active', {{
+    team: stateStore.selected.team,
+    id: stateStore.selected.id,
+  }});
+}}
+
+function nudgeBall() {{
+  if (!stateStore.last) return;
+  sendAction('teleport_ball', {{
+    x: stateStore.last.ball.x,
+    y: stateStore.last.ball.y,
+    z: stateStore.last.ball.z,
+    vx: 2.5,
+    vy: 0.0,
+    vz: 0.0,
+  }});
+}}
+
+function updateSelectedLabel() {{
+  const node = document.getElementById('selected-state');
+  if (!stateStore.selected) {{
+    node.textContent = 'none';
+    return;
+  }}
+  if (stateStore.selected.type === 'ball') {{
+    node.textContent = 'ball';
+    return;
+  }}
+  node.textContent = `${{stateStore.selected.team}} #${{stateStore.selected.id}}`;
+}}
+
+function refreshHud() {{
+  if (!stateStore.last) return;
+  document.getElementById('sim-time').textContent = Number(stateStore.last.t || 0).toFixed(2);
+  document.getElementById('match-time').textContent = Number(stateStore.last.match_time || 0).toFixed(2);
+  document.getElementById('paused-state').textContent = String(!!stateStore.last.paused);
+  document.getElementById('score-blue').textContent = String(stateStore.last.score_blue || 0);
+  document.getElementById('score-yellow').textContent = String(stateStore.last.score_yellow || 0);
+  document.getElementById('control-state').textContent =
+    `blue=${{stateStore.last.control_blue || 'manual'}}, yellow=${{stateStore.last.control_yellow || 'manual'}}`;
+  if (stateStore.last.referee) {{
+    document.getElementById('ref-state').textContent = stateStore.last.referee.game_state_name || 'UNKNOWN';
+    document.getElementById('foul-state').textContent = stateStore.last.referee.foul_code === 0
+      ? 'none'
+      : `code ${{stateStore.last.referee.foul_code}} team ${{stateStore.last.referee.foul_team}} @ ` +
+        stateStore.last.referee.foul_pos.map((v) => Number(v).toFixed(2)).join(', ');
+  }}
+  updateSelectedLabel();
 }}
 
 // ── Render loop ──
+function updateRobotMeshes(robots, collection, color, teamName) {{
+  const seen = new Set();
+  for (const r of robots) {{
+    seen.add(r.id);
+    const mesh = getOrCreateRobot(collection, r.id, color, teamName);
+    mesh.position.set(r.x, 0, -r.y);
+    mesh.rotation.y = -r.o;
+    mesh.visible = !!r.active;
+    const isSelected = stateStore.selected &&
+      stateStore.selected.type === 'robot' &&
+      stateStore.selected.team === teamName &&
+      stateStore.selected.id === r.id;
+    mesh.scale.setScalar(isSelected ? 1.12 : 1.0);
+    mesh._bodyMaterial.emissive.setHex(isSelected ? 0x224a33 : 0x000000);
+  }}
+  for (const id in collection) {{
+    if (!seen.has(parseInt(id, 10))) collection[id].visible = false;
+  }}
+}}
+
+function getEntityObject(clientX, clientY) {{
+  pointer.x = (clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObjects(scene.children, true);
+  for (const hit of hits) {{
+    let current = hit.object;
+    while (current) {{
+      if (current.userData && current.userData.type) return current;
+      current = current.parent;
+    }}
+  }}
+  return null;
+}}
+
+function getFieldPoint(clientX, clientY) {{
+  pointer.x = (clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const out = new THREE.Vector3();
+  return raycaster.ray.intersectPlane(floorPlane, out);
+}}
+
+function applySelectionFromHit(hit) {{
+  if (!hit || !hit.userData) return false;
+  if (hit.userData.type === 'ball') {{
+    stateStore.selected = {{ type: 'ball' }};
+    updateSelectedLabel();
+    return true;
+  }}
+  if (hit.userData.type === 'robot') {{
+    stateStore.selected = {{
+      type: 'robot',
+      team: hit.userData.team,
+      id: hit.userData.id,
+    }};
+    document.getElementById('robot-team').value = hit.userData.team;
+    document.getElementById('robot-id').value = String(hit.userData.id);
+    updateSelectedLabel();
+    return true;
+  }}
+  return false;
+}}
+
+function handlePlacement(clientX, clientY) {{
+  const point = getFieldPoint(clientX, clientY);
+  if (!point) return;
+  const worldY = -point.z;
+  if (stateStore.placementMode === 'ball') {{
+    sendAction('teleport_ball', {{ x: point.x, y: worldY, z: BALL_RADIUS }});
+    stateStore.placementMode = 'none';
+    return;
+  }}
+  if (stateStore.placementMode === 'robot' && stateStore.selected && stateStore.selected.type === 'robot') {{
+    sendAction('teleport_robot', {{
+      team: stateStore.selected.team,
+      id: stateStore.selected.id,
+      x: point.x,
+      y: worldY,
+    }});
+    stateStore.placementMode = 'none';
+  }}
+}}
+
 function animate() {{
   requestAnimationFrame(animate);
 
-  if (lastState) {{
+  if (stateStore.last) {{
     // Update ball
-    ballMesh.position.set(lastState.ball.x, lastState.ball.z + BALL_RADIUS * 3, -lastState.ball.y);
+    ballMesh.position.set(stateStore.last.ball.x, stateStore.last.ball.z + BALL_RADIUS * 3, -stateStore.last.ball.y);
+    ballMesh.scale.setScalar(stateStore.selected && stateStore.selected.type === 'ball' ? 1.2 : 1.0);
+    updateRobotMeshes(stateStore.last.blue || [], blueRobots, 0x4488ff, 'blue');
+    updateRobotMeshes(stateStore.last.yellow || [], yellowRobots, 0xffcc00, 'yellow');
 
-    // Update blue robots
-    const seenBlue = new Set();
-    for (const r of lastState.blue) {{
-      seenBlue.add(r.id);
-      const mesh = getOrCreateRobot(blueRobots, r.id, 0x4488ff);
-      mesh.position.set(r.x, 0, -r.y);
-      mesh.rotation.y = -r.o;
-      mesh.visible = true;
-    }}
-    for (const id in blueRobots) {{
-      if (!seenBlue.has(parseInt(id))) blueRobots[id].visible = false;
+    if (stateStore.followMode === 'ball') {{
+      camera.lookAt(new THREE.Vector3(stateStore.last.ball.x, 0.3, -stateStore.last.ball.y));
+    }} else if (stateStore.followMode === 'robot' && stateStore.selected && stateStore.selected.type === 'robot') {{
+      const teamData = stateStore.selected.team === 'blue' ? stateStore.last.blue : stateStore.last.yellow;
+      const robot = (teamData || []).find((entry) => entry.id === stateStore.selected.id);
+      if (robot) camera.lookAt(new THREE.Vector3(robot.x, 0.3, -robot.y));
     }}
 
-    // Update yellow robots
-    const seenYellow = new Set();
-    for (const r of lastState.yellow) {{
-      seenYellow.add(r.id);
-      const mesh = getOrCreateRobot(yellowRobots, r.id, 0xffcc00);
-      mesh.position.set(r.x, 0, -r.y);
-      mesh.rotation.y = -r.o;
-      mesh.visible = true;
-    }}
-    for (const id in yellowRobots) {{
-      if (!seenYellow.has(parseInt(id))) yellowRobots[id].visible = false;
-    }}
-
-    document.getElementById('sim-time').textContent = lastState.t.toFixed(2);
-    if (lastState.score_blue !== undefined) {{
-      document.getElementById('score-blue').textContent = lastState.score_blue;
-      document.getElementById('score-yellow').textContent = lastState.score_yellow;
+    if (stateStore.cameraPreset === 'current_robot' && stateStore.selected && stateStore.selected.type === 'robot') {{
+      const teamData = stateStore.selected.team === 'blue' ? stateStore.last.blue : stateStore.last.yellow;
+      const robot = (teamData || []).find((entry) => entry.id === stateStore.selected.id);
+      if (robot) {{
+        const forward = new THREE.Vector3(Math.cos(robot.o), 0, -Math.sin(robot.o));
+        const base = new THREE.Vector3(robot.x, 0.6, -robot.y);
+        camera.position.copy(base.clone().add(forward.clone().multiplyScalar(-1.7)).add(new THREE.Vector3(0, 0.7, 0)));
+        camera.lookAt(base.clone().add(forward.clone().multiplyScalar(2.2)));
+      }}
     }}
   }}
 
@@ -413,24 +747,48 @@ window.addEventListener('resize', () => {{
 }});
 
 // ── Mouse orbit (simple) ──
-let isDragging = false, prevMouse = {{ x: 0, y: 0 }};
+let isDragging = false, dragMoved = false, dragButton = null, prevMouse = {{ x: 0, y: 0 }};
 renderer.domElement.addEventListener('mousedown', (e) => {{
-  isDragging = true; prevMouse = {{ x: e.clientX, y: e.clientY }};
+  isDragging = true;
+  dragMoved = false;
+  dragButton = e.button;
+  prevMouse = {{ x: e.clientX, y: e.clientY }};
 }});
 renderer.domElement.addEventListener('mousemove', (e) => {{
   if (!isDragging) return;
-  const dx = (e.clientX - prevMouse.x) * 0.005;
-  const dy = (e.clientY - prevMouse.y) * 0.005;
-  const pos = camera.position.clone();
-  const angle = Math.atan2(pos.z, pos.x) - dx;
-  const dist = Math.sqrt(pos.x * pos.x + pos.z * pos.z);
-  camera.position.x = Math.cos(angle) * dist;
-  camera.position.z = Math.sin(angle) * dist;
-  camera.position.y = Math.max(1, camera.position.y + dy * 2);
-  camera.lookAt(0, 0, 0);
+  const rawDx = e.clientX - prevMouse.x;
+  const rawDy = e.clientY - prevMouse.y;
+  if (Math.abs(rawDx) + Math.abs(rawDy) > 2) dragMoved = true;
+  if (dragButton === 0) {{
+    const dx = rawDx * 0.005;
+    const dy = rawDy * 0.005;
+    const pos = camera.position.clone();
+    const angle = Math.atan2(pos.z, pos.x) - dx;
+    const dist = Math.sqrt(pos.x * pos.x + pos.z * pos.z);
+    camera.position.x = Math.cos(angle) * dist;
+    camera.position.z = Math.sin(angle) * dist;
+    camera.position.y = Math.max(1, camera.position.y + dy * 2);
+    camera.lookAt(0, 0, 0);
+  }} else if (dragButton === 2) {{
+    const right = new THREE.Vector3();
+    camera.getWorldDirection(right);
+    right.cross(camera.up).normalize();
+    const forward = new THREE.Vector3();
+    forward.crossVectors(camera.up, right).normalize();
+    camera.position.addScaledVector(right, -rawDx * 0.012);
+    camera.position.addScaledVector(forward, rawDy * 0.012);
+  }}
   prevMouse = {{ x: e.clientX, y: e.clientY }};
 }});
-renderer.domElement.addEventListener('mouseup', () => {{ isDragging = false; }});
+renderer.domElement.addEventListener('mouseup', (e) => {{
+  if (!dragMoved) {{
+    if (!applySelectionFromHit(getEntityObject(e.clientX, e.clientY))) {{
+      handlePlacement(e.clientX, e.clientY);
+    }}
+  }}
+  isDragging = false;
+  dragButton = null;
+}});
 renderer.domElement.addEventListener('wheel', (e) => {{
   const factor = e.deltaY > 0 ? 1.1 : 0.9;
   camera.position.multiplyScalar(factor);

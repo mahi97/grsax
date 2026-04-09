@@ -22,11 +22,10 @@ Usage::
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import math
 import socket
-import struct
-import time
 from typing import Any
 
 import jax
@@ -41,7 +40,6 @@ from grsax.physics.state import (
     make_robot_state,
 )
 from grsax.physics.engine import make_step_fn
-from grsax.physics.world import create_world, reset_world, teleport_ball, teleport_robot
 from grsax.proto.messages import (
     SSL_DetectionBall,
     SSL_DetectionFrame,
@@ -56,9 +54,20 @@ from grsax.proto.messages import (
     grSim_Packet,
     Robot_Status,
     Robots_Status,
+    SSL_Referee,
+)
+from grsax.realtime.match import (
+    CONTROL_MANUAL,
+    FORMATION_NAMES,
+    MatchRuntime,
+    REFEREE_BUILTIN,
+    REFEREE_GC,
 )
 
 logger = logging.getLogger("grsax.realtime")
+
+DEFAULT_GC_REFEREE_ADDR = "224.5.23.1"
+DEFAULT_GC_REFEREE_PORT = 10003
 
 
 # ── Conversion: SimState → protobuf ─────────────────────────────────────
@@ -259,6 +268,21 @@ class _CommandReceiver(asyncio.DatagramProtocol):
             logger.debug("Failed to parse incoming packet from %s", addr)
 
 
+class _RefereeReceiver(asyncio.DatagramProtocol):
+    """Receives official SSL_Referee packets from the game controller."""
+
+    def __init__(self, server: GrsaxServer):
+        self._server = server
+
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        try:
+            pkt = SSL_Referee()
+            pkt.ParseFromString(data)
+            self._server._handle_referee_message(pkt)
+        except Exception:
+            logger.debug("Failed to parse referee packet from %s", addr)
+
+
 class _VisionSender:
     """Sends SSL_WrapperPacket via UDP multicast."""
 
@@ -307,15 +331,43 @@ class GrsaxServer:
         cfg: GrsaxConfig | None = None,
         n_blue: int = 11,
         n_yellow: int = 11,
+        control_blue: str = CONTROL_MANUAL,
+        control_yellow: str = CONTROL_MANUAL,
+        referee_mode: str = REFEREE_BUILTIN,
+        scenario: str | None = None,
+        proof_dir: str | None = None,
+        gc_referee_addr: str = DEFAULT_GC_REFEREE_ADDR,
+        gc_referee_port: int = DEFAULT_GC_REFEREE_PORT,
     ):
-        self.cfg = cfg or make_config()
+        base_cfg = cfg or make_config()
+        max_robots = max(n_blue, n_yellow, int(base_cfg.game.robots_per_team))
+        if int(base_cfg.game.robots_per_team) != max_robots:
+            base_cfg = base_cfg.replace(
+                game=base_cfg.game.replace(robots_per_team=max_robots)
+            )
+        self.cfg = base_cfg
         self.n_blue = n_blue
         self.n_yellow = n_yellow
+        self._gc_referee_addr = gc_referee_addr
+        self._gc_referee_port = gc_referee_port
 
         # Physics
         self._step_fn = make_step_fn(self.cfg)
-        sim, self.cfg = create_world(self.cfg)
-        self._sim: SimState = sim
+        self._match = MatchRuntime(
+            cfg=self.cfg,
+            n_blue=n_blue,
+            n_yellow=n_yellow,
+            control_blue=control_blue,
+            control_yellow=control_yellow,
+            referee_mode=referee_mode,
+            scenario=scenario,
+            proof_dir=proof_dir,
+        )
+        self._sim: SimState = self._match.make_initial_state()
+        self.n_blue = self._match.n_blue
+        self.n_yellow = self._match.n_yellow
+        self._manual_blue_cmd = _empty_command()
+        self._manual_yellow_cmd = _empty_command()
         self._blue_cmd = _empty_command()
         self._yellow_cmd = _empty_command()
 
@@ -327,28 +379,34 @@ class GrsaxServer:
         self._geometry = _build_geometry(self.cfg)
         self._geometry_counter = 0
 
-        # Score tracking (simple goal detection)
-        self._score_blue = 0
-        self._score_yellow = 0
-        self._ball_was_in_goal = False
-
         # WebSocket subscribers (for GUI)
         self._ws_subscribers: set = set()
 
         # Control
-        self._running = False
+        self._loop_running = False
         self._paused = False
+
+    @property
+    def _running(self) -> bool:
+        """Compatibility view of server activity used by the existing tests."""
+        return self._loop_running and not self._paused
+
+    @_running.setter
+    def _running(self, value: bool) -> None:
+        self._loop_running = bool(value)
+        if not value:
+            self._paused = False
 
     def _handle_packet(self, pkt) -> None:
         """Process incoming grSim_Packet."""
         if pkt.HasField("commands"):
             cmds = pkt.commands
             if cmds.isteamyellow:
-                self._yellow_cmd = _apply_grsim_commands(
+                self._manual_yellow_cmd = _apply_grsim_commands(
                     _empty_command(), cmds.robot_commands,
                 )
             else:
-                self._blue_cmd = _apply_grsim_commands(
+                self._manual_blue_cmd = _apply_grsim_commands(
                     _empty_command(), cmds.robot_commands,
                 )
 
@@ -365,29 +423,50 @@ class GrsaxServer:
             y = float(b.y) if b.HasField("y") else float(sim.ball.pos[1])
             vx = float(b.vx) if b.HasField("vx") else 0.0
             vy = float(b.vy) if b.HasField("vy") else 0.0
-            pos = jnp.array([x, y, float(sim.ball.pos[2])])
-            vel = jnp.array([vx, vy, 0.0])
-            sim = teleport_ball(sim, pos, vel)
+            sim = self._match.teleport_ball(sim, x=x, y=y, z=float(sim.ball.pos[2]), vx=vx, vy=vy)
 
         for rr in repl.robots:
             team = 1 if rr.yellowteam else 0
-            pos = jnp.array([float(rr.x), float(rr.y)])
-            sim = teleport_robot(
-                sim,
-                team=team,
-                robot_id=rr.id,
-                pos=pos,
-                orientation=float(rr.dir),
-            )
+            sim = self._match.teleport_robot(sim, team=team, robot_id=rr.id, x=float(rr.x), y=float(rr.y), orientation=float(rr.dir))
 
         self._sim = sim
+
+    def _handle_referee_message(self, pkt: SSL_Referee) -> None:
+        """Apply an authoritative referee update from the official GC."""
+        if self._match.active_referee_mode != REFEREE_GC:
+            return
+        self._sim = self._match.apply_gc_referee_message(self._sim, pkt)
+
+    async def _start_referee_listener(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Start UDP intake for official SSL_Referee packets."""
+        addr = self._gc_referee_addr
+        port = self._gc_referee_port
+        if not addr or port <= 0:
+            return
+
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("", port))
+        except OSError:
+            sock.bind((addr, port))
+
+        try:
+            if ipaddress.ip_address(addr).is_multicast:
+                membership = socket.inet_aton(addr) + socket.inet_aton("0.0.0.0")
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+        except ValueError:
+            logger.warning("Invalid GC referee address %s; listening without multicast join", addr)
+
+        sock.setblocking(False)
+        await loop.create_datagram_endpoint(lambda: _RefereeReceiver(self), sock=sock)
 
     async def _physics_loop(self) -> None:
         """Main simulation loop running at real-time rate."""
         dt = float(self.cfg.sim.dt)
         loop = asyncio.get_event_loop()
 
-        while self._running:
+        while self._loop_running:
             t_start = loop.time()
 
             # Handle pause: keep the loop alive but skip physics
@@ -405,11 +484,12 @@ class GrsaxServer:
                 await asyncio.sleep(dt)
                 continue
 
-            # Step physics
-            self._sim = self._step_fn(self._sim, self._blue_cmd, self._yellow_cmd)
-
-            # Check for goals
-            self._check_goals()
+            self._sim, self._blue_cmd, self._yellow_cmd = self._match.step(
+                self._sim,
+                self._step_fn,
+                self._manual_blue_cmd,
+                self._manual_yellow_cmd,
+            )
 
             # Build and send detection
             detection = _sim_to_detection(self._sim, self._frame_number)
@@ -449,28 +529,17 @@ class GrsaxServer:
                         dead.add(ws)
                 self._ws_subscribers -= dead
 
+            self._match.write_proof_bundle(self._sim, self._frame_number)
+
             # Sleep until next tick
             elapsed = loop.time() - t_start
             sleep_time = max(0, dt - elapsed)
             if sleep_time > 0:
                 await asyncio.sleep(sleep_time)
-
-    def _check_goals(self) -> None:
-        """Detect ball entering either goal and update score."""
-        bx = float(self._sim.ball.pos[0])
-        by = float(self._sim.ball.pos[1])
-        half_l = self.cfg.field.length / 2
-        half_gw = self.cfg.field.goal_width / 2
-
-        in_goal = abs(bx) > half_l and abs(by) < half_gw
-        if in_goal and not self._ball_was_in_goal:
-            if bx > half_l:
-                self._score_blue += 1  # Ball in yellow's goal → blue scores
-                logger.info("GOAL! Blue scores (%d - %d)", self._score_blue, self._score_yellow)
-            elif bx < -half_l:
-                self._score_yellow += 1  # Ball in blue's goal → yellow scores
-                logger.info("GOAL! Yellow scores (%d - %d)", self._score_blue, self._score_yellow)
-        self._ball_was_in_goal = in_goal
+            else:
+                # When physics takes longer than the target dt, still yield so
+                # the GUI HTTP/WebSocket servers remain responsive on slow hosts.
+                await asyncio.sleep(0)
 
     def _sim_to_json(self) -> str:
         """Convert sim state to compact JSON for WebSocket GUI."""
@@ -481,28 +550,33 @@ class GrsaxServer:
             "x": float(sim.ball.pos[0]),
             "y": float(sim.ball.pos[1]),
             "z": float(sim.ball.pos[2]),
+            "vx": float(sim.ball.vel[0]),
+            "vy": float(sim.ball.vel[1]),
+            "vz": float(sim.ball.vel[2]),
         }
 
-        def team_json(team):
+        def team_json(team, limit: int):
             robots = []
-            for i in range(MAX_ROBOTS_PER_TEAM):
-                if bool(team.active[i]):
-                    robots.append({
-                        "id": i,
-                        "x": float(team.pos[i, 0]),
-                        "y": float(team.pos[i, 1]),
-                        "o": float(team.orientation[i]),
-                    })
+            for i in range(limit):
+                robots.append({
+                    "id": i,
+                    "x": float(team.pos[i, 0]),
+                    "y": float(team.pos[i, 1]),
+                    "o": float(team.orientation[i]),
+                    "active": bool(team.active[i]),
+                    "infrared": bool(team.infrared[i]),
+                    "has_ball_contact": bool(team.has_ball_contact[i]),
+                })
             return robots
 
         data = {
             "t": float(sim.time),
+            "paused": self._paused,
             "ball": ball,
-            "blue": team_json(sim.blue),
-            "yellow": team_json(sim.yellow),
-            "score_blue": self._score_blue,
-            "score_yellow": self._score_yellow,
+            "blue": team_json(sim.blue, self.cfg.game.robots_per_team),
+            "yellow": team_json(sim.yellow, self.cfg.game.robots_per_team),
         }
+        data.update(self._match.match_summary())
         return json.dumps(data, separators=(",", ":"))
 
     async def start(self) -> None:
@@ -541,30 +615,36 @@ class GrsaxServer:
             local_addr=("0.0.0.0", comm.command_listen_port),
         )
 
+        if self._match.active_referee_mode == REFEREE_GC:
+            await self._start_referee_listener(loop)
+
         logger.info("grsax server started")
         logger.info("  Vision multicast: %s:%d", comm.vision_multicast_addr, comm.vision_multicast_port)
         logger.info("  Command listen port: %d", comm.command_listen_port)
         logger.info("  Blue status port: %d", comm.blue_status_port)
         logger.info("  Yellow status port: %d", comm.yellow_status_port)
         logger.info("  Simulation dt: %.4f s (%.1f Hz)", float(self.cfg.sim.dt), 1.0 / float(self.cfg.sim.dt))
+        logger.info("  Referee mode: %s", self._match.active_referee_mode)
+        if self._match.active_referee_mode == REFEREE_GC:
+            logger.info("  GC referee listen: %s:%d", self._gc_referee_addr, self._gc_referee_port)
 
-        self._running = True
+        self._loop_running = True
         await self._physics_loop()
 
     def stop(self) -> None:
         """Stop the simulation loop."""
-        self._running = False
+        self._loop_running = False
+        self._paused = False
 
     def reset(self, key: jax.Array | None = None) -> None:
         """Reset simulation to initial state."""
-        if key is None:
-            key = jax.random.PRNGKey(0)
-        self._sim = reset_world(self.cfg, key)
+        self._sim = self._match.make_initial_state()
+        self.n_blue = self._match.n_blue
+        self.n_yellow = self._match.n_yellow
+        self._manual_blue_cmd = _empty_command()
+        self._manual_yellow_cmd = _empty_command()
         self._blue_cmd = _empty_command()
         self._yellow_cmd = _empty_command()
-        self._score_blue = 0
-        self._score_yellow = 0
-        self._ball_was_in_goal = False
 
     async def run(self) -> None:
         """Convenience: start server and run until interrupted."""
@@ -608,15 +688,52 @@ class GrsaxServer:
             return
 
         action = data.get("action")
-        if action == "reset":
+        if action in {"reset", "reset_match"}:
             self.reset()
         elif action == "teleport_ball":
-            pos = jnp.array([
-                data.get("x", 0.0),
-                data.get("y", 0.0),
-                float(self._sim.ball.pos[2]),
-            ])
-            self._sim = teleport_ball(self._sim, pos)
+            self._sim = self._match.teleport_ball(
+                self._sim,
+                x=float(data.get("x", 0.0)),
+                y=float(data.get("y", 0.0)),
+                z=data.get("z"),
+                vx=float(data.get("vx", 0.0)),
+                vy=float(data.get("vy", 0.0)),
+                vz=float(data.get("vz", 0.0)),
+            )
+        elif action == "teleport_robot":
+            self._sim = self._match.teleport_robot(
+                self._sim,
+                team=data.get("team", "blue"),
+                robot_id=int(data.get("id", 0)),
+                x=float(data.get("x", 0.0)),
+                y=float(data.get("y", 0.0)),
+                orientation=data.get("orientation"),
+            )
+        elif action == "toggle_robot_active":
+            self._sim = self._match.toggle_robot_active(
+                self._sim,
+                team=data.get("team", "blue"),
+                robot_id=int(data.get("id", 0)),
+            )
+        elif action == "apply_formation":
+            formation = data.get("formation", "kickoff")
+            if formation in FORMATION_NAMES:
+                self._sim = self._match.apply_formation(
+                    self._sim,
+                    target=data.get("target", data.get("team", "both")),
+                    formation=formation,
+                )
+        elif action == "set_ball_preset":
+            self._sim = self._match.apply_ball_preset(
+                self._sim,
+                preset=data.get("preset", "center"),
+            )
+        elif action == "reset_robot":
+            self._sim = self._match.reset_robot(
+                self._sim,
+                team=data.get("team", "blue"),
+                robot_id=int(data.get("id", 0)),
+            )
         elif action == "pause":
             self._paused = True
         elif action == "resume":
@@ -632,6 +749,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="grsax — JAX-accelerated SSL simulator")
     parser.add_argument("--blue", type=int, default=11, help="Number of blue robots")
     parser.add_argument("--yellow", type=int, default=11, help="Number of yellow robots")
+    parser.add_argument("--control-blue", choices=["manual", "coach"], default="manual", help="Blue team control mode")
+    parser.add_argument("--control-yellow", choices=["manual", "coach"], default="manual", help="Yellow team control mode")
+    parser.add_argument("--referee-mode", choices=["builtin", "gc"], default="builtin", help="Referee authority mode")
+    parser.add_argument("--scenario", type=str, default=None, help="Optional startup scenario name")
+    parser.add_argument("--proof-dir", type=str, default=None, help="Optional directory for proof output")
+    parser.add_argument("--gc-referee-addr", type=str, default=DEFAULT_GC_REFEREE_ADDR, help="Official GC referee multicast/unicast address")
+    parser.add_argument("--gc-referee-port", type=int, default=DEFAULT_GC_REFEREE_PORT, help="Official GC referee UDP port")
     parser.add_argument("--division", choices=["A", "B"], default="A", help="Division")
     parser.add_argument("--vision-port", type=int, default=10020, help="SSL-Vision multicast port")
     parser.add_argument("--command-port", type=int, default=20011, help="Command listen port")
@@ -662,7 +786,18 @@ def main() -> None:
         overrides["sim"] = SimConfig(dt=args.dt)
 
     cfg = make_config(**overrides)
-    server = GrsaxServer(cfg=cfg, n_blue=args.blue, n_yellow=args.yellow)
+    server = GrsaxServer(
+        cfg=cfg,
+        n_blue=args.blue,
+        n_yellow=args.yellow,
+        control_blue=args.control_blue,
+        control_yellow=args.control_yellow,
+        referee_mode=args.referee_mode,
+        scenario=args.scenario,
+        proof_dir=args.proof_dir,
+        gc_referee_addr=args.gc_referee_addr,
+        gc_referee_port=args.gc_referee_port,
+    )
 
     async def _run():
         if not args.no_ws:

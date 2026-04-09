@@ -1,0 +1,50 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "grsax: windows smoke",
+      "type": "shell",
+      "command": "& \"$env:USERPROFILE\\anaconda3\\envs\\grsax\\python.exe\" -m pytest tests/test_grsax.py -q",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "grsax: wsl full test",
+      "type": "shell",
+      "command": "wsl.exe bash -lc \"cd \\\"$(wslpath '${workspaceFolder}')\\\" && eval \\\"$(conda shell.bash hook)\\\" && conda activate grsax && python -m pytest tests -v\"",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "grsax: docker build",
+      "type": "shell",
+      "command": "docker compose build grsax-native grsax-gc",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "grsax: native demo",
+      "type": "shell",
+      "command": "wsl.exe bash -lc \"cd \\\"$(wslpath '${workspaceFolder}')\\\" && eval \\\"$(conda shell.bash hook)\\\" && conda activate grsax && python run_gui.py --control-blue coach --control-yellow coach --scenario full_11v11 --proof-dir proof/native-demo\"",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "grsax: gc demo",
+      "type": "shell",
+      "command": "docker compose --profile gc up --build grsax-gc ssl-game-controller",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

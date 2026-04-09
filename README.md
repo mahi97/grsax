@@ -40,6 +40,19 @@ pip install -e ".[all]"
 pip install -e ".[dev]"
 ```
 
+### Recommended Environments
+
+- **Primary runtime**: WSL + `conda` env `grsax` for real JAX execution and GPU work
+- **Docker runtime**: NVIDIA-enabled Docker for reproducible demo and benchmark runs
+- **Windows**: editing and smoke tests only; do not treat native Windows runs as the final validation path
+
+Create the WSL environment with:
+
+```bash
+conda env create -f environment.yml || conda env update -f environment.yml
+conda activate grsax
+```
+
 ### Related Repositories (Submodules)
 
 This project includes four related SSL repositories as git submodules:
@@ -194,6 +207,66 @@ grsax-server --ws-port 9090
 # Open browser to view the Three.js 3D visualization
 ```
 
+### Native Self-Play Match + GUI
+
+The primary demo path is a full autonomous match with the built-in referee,
+live web GUI, score HUD, operator controls, and proof bundle output.
+
+```bash
+python run_gui.py \
+  --control-blue coach \
+  --control-yellow coach \
+  --referee-mode builtin \
+  --scenario full_11v11 \
+  --proof-dir proof/native-demo
+```
+
+Open `http://localhost:8080`.
+
+The GUI supports:
+
+- live score and referee HUD
+- camera presets and follow/lock modes
+- ball presets and click-to-place ball control
+- robot selection, teleport, reset, and active/inactive toggling
+- team formation application from the operator panel
+
+### Official SSL Game Controller Integration
+
+`grsax` can also consume the official `SSL_Referee` feed from
+`ssl-game-controller` instead of using the built-in referee state machine.
+By default it listens on `224.5.23.1:10003`.
+
+```bash
+python run_gui.py \
+  --control-blue coach \
+  --control-yellow coach \
+  --referee-mode gc \
+  --gc-referee-addr 224.5.23.1 \
+  --gc-referee-port 10003 \
+  --scenario full_11v11 \
+  --proof-dir proof/gc-demo
+```
+
+Docker profile for the staged GC demo:
+
+```bash
+docker compose --profile gc up --build grsax-gc ssl-game-controller
+```
+
+This profile is intended for Linux/WSL Docker because it uses host networking
+so `grsax` can receive the standard multicast referee feed directly.
+
+### Important CLI Flags
+
+- `--control-blue manual|coach`
+- `--control-yellow manual|coach`
+- `--referee-mode builtin|gc`
+- `--scenario <name>`
+- `--proof-dir <path>`
+- `--gc-referee-addr <host>`
+- `--gc-referee-port <port>`
+
 ## Architecture
 
 ```
@@ -227,7 +300,7 @@ grsax/                          ~5,000 lines of pure JAX
 │   ├── geom.py                 # 2D geometry: lines, circles, polygons
 │   └── math.py                 # Hungarian algorithm, PID, bang-bang
 ├── proto/
-│   └── messages.py             # Pure-Python protobuf (SSL-Vision + grSim)
+│   └── messages.py             # Pure-Python protobuf (SSL-Vision + grSim + SSL_Referee)
 ├── realtime/
 │   ├── server.py               # Async UDP server + WebSocket bridge
 │   └── cli.py                  # CLI entry point
@@ -297,6 +370,13 @@ cfg = make_config(robots_per_team=5)
 pip install -e ".[dev]"
 pytest tests/ -v
 ```
+
+Recommended validation flow:
+
+- Windows smoke: `& "$env:USERPROFILE\\anaconda3\\envs\\grsax\\python.exe" -m pytest tests/test_grsax.py -q`
+- WSL full validation: `python -m pytest tests -q`
+- Docker native demo: `docker compose up grsax-native`
+- Docker GC demo: `docker compose --profile gc up grsax-gc ssl-game-controller`
 
 See [examples/](examples/) for runnable scripts.
 

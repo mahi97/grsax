@@ -1,0 +1,63 @@
+services:
+  grsax-native:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: grsax-native:latest
+    gpus: all
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+    command:
+      - python
+      - run_gui.py
+      - --control-blue
+      - coach
+      - --control-yellow
+      - coach
+      - --scenario
+      - full_11v11
+      - --proof-dir
+      - /app/proof/native-demo
+    volumes:
+      - ./proof:/app/proof
+    tty: true
+    stdin_open: true
+
+  grsax-gc:
+    profiles: ["gc"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: grsax-native:latest
+    gpus: all
+    network_mode: host
+    command:
+      - python
+      - run_gui.py
+      - --control-blue
+      - coach
+      - --control-yellow
+      - coach
+      - --scenario
+      - full_11v11
+      - --referee-mode
+      - gc
+      - --gc-referee-addr
+      - 224.5.23.1
+      - --gc-referee-port
+      - "10003"
+      - --proof-dir
+      - /app/proof/gc-demo
+    volumes:
+      - ./proof:/app/proof
+    tty: true
+    stdin_open: true
+
+  ssl-game-controller:
+    profiles: ["gc"]
+    image: robocupssl/ssl-game-controller:latest
+    network_mode: host
+    command:
+      - -address
+      - :8081

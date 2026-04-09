@@ -45,6 +45,7 @@ def _add_field(msg_proto, name, number, type_, label=_dpb.FieldDescriptorProto.L
 _FLOAT = _dpb.FieldDescriptorProto.TYPE_FLOAT
 _DOUBLE = _dpb.FieldDescriptorProto.TYPE_DOUBLE
 _UINT32 = _dpb.FieldDescriptorProto.TYPE_UINT32
+_UINT64 = _dpb.FieldDescriptorProto.TYPE_UINT64
 _INT32 = _dpb.FieldDescriptorProto.TYPE_INT32
 _BOOL = _dpb.FieldDescriptorProto.TYPE_BOOL
 _STRING = _dpb.FieldDescriptorProto.TYPE_STRING
@@ -280,6 +281,44 @@ def _build_grsim_robotstatus() -> _dpb.FileDescriptorProto:
     return fd
 
 
+# ── SSL Referee (official game controller output) ──────────────────────
+
+def _build_ssl_referee() -> _dpb.FileDescriptorProto:
+    """Build the standard SSL_Referee packet used by the official GC."""
+    fd = _dpb.FileDescriptorProto()
+    fd.name = "referee.proto"
+    fd.syntax = "proto2"
+
+    team = fd.message_type.add()
+    team.name = "SSL_Referee_TeamInfo"
+    _add_field(team, "name", 1, _STRING, _REQ)
+    _add_field(team, "score", 2, _UINT32, _REQ)
+    _add_field(team, "red_cards", 3, _UINT32, _REQ)
+    _add_field(team, "yellow_card_times", 4, _UINT32, _REP)
+    _add_field(team, "yellow_cards", 5, _UINT32, _REQ)
+    _add_field(team, "timeouts", 6, _UINT32, _REQ)
+    _add_field(team, "timeout_time", 7, _UINT32, _REQ)
+    _add_field(team, "goalie", 8, _UINT32, _REQ)
+
+    point = fd.message_type.add()
+    point.name = "SSL_Referee_Point"
+    _add_field(point, "x", 1, _FLOAT, _REQ)
+    _add_field(point, "y", 2, _FLOAT, _REQ)
+
+    msg = fd.message_type.add()
+    msg.name = "SSL_Referee"
+    _add_field(msg, "packet_timestamp", 1, _UINT64, _REQ)
+    _add_field(msg, "stage", 2, _INT32, _REQ)
+    _add_field(msg, "stage_time_left", 3, _INT32, _OPT)
+    _add_field(msg, "command", 4, _INT32, _REQ)
+    _add_field(msg, "command_counter", 5, _UINT32, _REQ)
+    _add_field(msg, "command_timestamp", 6, _UINT64, _REQ)
+    _add_field(msg, "yellow", 7, _MSG, _REQ, type_name=".SSL_Referee_TeamInfo")
+    _add_field(msg, "blue", 8, _MSG, _REQ, type_name=".SSL_Referee_TeamInfo")
+    _add_field(msg, "designated_position", 9, _MSG, _OPT, type_name=".SSL_Referee_Point")
+    return fd
+
+
 # ── Register all descriptors and create message classes ────────────────
 
 _FILE_BUILDERS = [
@@ -290,6 +329,7 @@ _FILE_BUILDERS = [
     _build_grsim_replacement,
     _build_grsim_packet,
     _build_grsim_robotstatus,
+    _build_ssl_referee,
 ]
 
 for _builder in _FILE_BUILDERS:
@@ -323,3 +363,6 @@ grSim_Replacement = _get_cls("grSim_Replacement")
 grSim_Packet = _get_cls("grSim_Packet")
 Robot_Status = _get_cls("Robot_Status")
 Robots_Status = _get_cls("Robots_Status")
+SSL_Referee = _get_cls("SSL_Referee")
+SSL_Referee_TeamInfo = _get_cls("SSL_Referee_TeamInfo")
+SSL_Referee_Point = _get_cls("SSL_Referee_Point")

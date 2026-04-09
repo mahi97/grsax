@@ -83,7 +83,7 @@ def select_play(
     opp_team_pos: jnp.ndarray,   # (N, 2)
     own_goal_pos: jnp.ndarray,   # (2,)
     opp_goal_pos: jnp.ndarray,   # (2,)
-    game_state: int,             # 0=normal, 1=stop, 2=halt, etc.
+    game_state: int,             # SSL-style referee state enum
     current_play: int,
 ) -> jnp.ndarray:
     """Select play based on game state and ball position.
@@ -91,10 +91,11 @@ def select_play(
     Simple heuristic-based play selection:
     - Ball in own half → defense
     - Ball in opp half → attack
-    - Special game states → corresponding plays
+    - HALT / STOP states override the tactical play
     """
-    # Game state overrides
-    is_halt = game_state == 2
+    # SSL referee enums used by grsax.autoref:
+    # 0 = HALT, 1 = STOP, 2 = RUNNING, higher values = special restart states.
+    is_halt = game_state == 0
     is_stop = game_state == 1
 
     # Ball position heuristic
